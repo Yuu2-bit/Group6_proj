@@ -101,79 +101,85 @@ function toast(message) {
 // ===== Saving and loading (Supabase table: inventory_items) =====
 
 async function getItems() {
-  var result = await db.from("inventory_items").select("*").limit(5000);
-  if (result.error) {
-    console.error(result.error.message);
-    loadError = result.error.message;
+  try {
+    var r = await api("GET", "/inventory?limit=500&page=1");
+    var all = r.data || [];
+    var page = 2;
+    while (all.length < r.total) {
+      var more = await api("GET", "/inventory?limit=500&page=" + page);
+      all = all.concat(more.data || []);
+      if (!more.data || more.data.length == 0) { break; }
+      page++;
+    }
+    loadError = "";
+    upgradeNeeded = false;
+    return all;
+  } catch (error) {
+    console.error(error.message);
+    loadError = error.message;
     return [];
   }
-  loadError = "";
-  result.data.sort(function (a, b) { return a.sku.localeCompare(b.sku); });
-
-  // the selling_price column is new: tell the user if the database does not have it yet
-  upgradeNeeded = (result.data.length > 0 && !("selling_price" in result.data[0]));
-  return result.data;
 }
 
 // Adds a new item, or updates it when item.id exists.
 // Returns an error message, or null when it worked.
 async function saveItemToDatabase(item) {
-  var fields = {
+  var body = {
     sku: item.sku,
     category: item.category,
     brand: item.brand,
     description: item.description,
     supplier: item.supplier,
     reorder: item.reorder,
-    unit_cost: item.unit_cost,
-    selling_price: item.selling_price,
-    active: item.active
+    unitCost: item.unit_cost,
+    sellingPrice: item.selling_price
   };
-  if (!item.id) { fields.stock = 0; }               // stock only changes with Stock in / Stock out
 
-  var result = await writeItem(item.id, fields);
+  try {
+    var saved;
+    if (item.id) { saved = await api("PUT", "/inventory/" + item.id, body); }
+    else { saved = await api("POST", "/inventory", body); }
 
-  // the database has no selling_price column yet: save everything else
-  if (result.error && result.error.message.indexOf("selling_price") != -1) {
-    delete fields.selling_price;
-    upgradeNeeded = true;
-    result = await writeItem(item.id, fields);
+    // keep active / inactive in sync (the item form does not change it for new items)
+    if (saved && typeof item.active == "boolean" && saved.active !== item.active) {
+      await api("PATCH", "/inventory/" + saved.id + "/active", { active: item.active });
+    }
+    return null;
+  } catch (error) {
+    return error.message;
   }
-
-  if (result.error) { return result.error.message; }
-  return null;
 }
 
-function writeItem(id, fields) {
-  if (id) { return db.from("inventory_items").update(fields).eq("id", id); }
-  return db.from("inventory_items").insert(fields);
-}
-
-// Adds (+) or removes (-) stock. Returns an error message, or null when it worked.
-async function changeStock(id, amount) {
-  var item = findItem(id);
-  var newStock = item.stock + amount;
-  if (newStock < 0) { newStock = 0; }                 // never go below zero
-
-  var result = await db.from("inventory_items").update({ stock: newStock }).eq("id", id);
-  if (result.error) { return result.error.message; }
-  item.stock = newStock;
-  return null;
-}
-
-// Writes one line in the stock history. Returns an error message, or null when it worked.
-async function logTransaction(record) {
-  var result = await db.from("inventory_transactions").insert(record);
-  if (result.error) { return result.error.message; }
-  return null;
+// Stock in / stock out. The server changes the stock AND writes the history in one step.
+// Returns an error message, or null when it worked.
+async function applyStockMovement(item, type, quantity, transType, staff, reference, remarks, unitCost) {
+  try {
+    var updated = await api("POST", "/inventory/movements", {
+      itemId: item.id,
+      type: type,
+      quantity: quantity,
+      transactionType: transType,
+      staff: staff,
+      referenceNo: reference,
+      remarks: remarks,
+      unitCost: unitCost
+    });
+    item.stock = updated.stock;
+    return null;
+  } catch (error) {
+    return error.message;
+  }
 }
 
 // Permanently removes an item.
 // Returns an error message, or null when it worked.
 async function deleteItemFromDatabase(id) {
-  var result = await db.from("inventory_items").delete().eq("id", id);
-  if (result.error) { return result.error.message; }
-  return null;
+  try {
+    await api("DELETE", "/inventory/" + id);
+    return null;
+  } catch (error) {
+    return error.message;
+  }
 }
 
 
@@ -563,23 +569,14 @@ byId("saveMove").onclick = async function () {
     return;
   }
 
-  // 1. change the stock
-  var amount = (moveType == "in") ? quantity : -quantity;
-  var error = await changeStock(item.id, amount);
+  // 1. change the stock and write the history (one request)
+  var error = await applyStockMovement(
+    item, moveType, quantity, transType, staff,
+    byId("mRef").value.trim(), byId("mRemarks").value.trim(),
+    (costText == "") ? null : Number(costText)
+  );
   if (error) { byId("moveErr").textContent = "Could not save: " + error; return; }
-
-  // 2. write it in the stock history
-  var logError = await logTransaction({
-    item_id: item.id,
-    type: moveType,
-    quantity: quantity,
-    transaction_type: transType,
-    reference_no: byId("mRef").value.trim(),
-    remarks: byId("mRemarks").value.trim(),
-    staff: staff,
-    unit_cost: (costText == "") ? null : Number(costText),
-    processed_by: currentUserName()
-  });
+  var logError = null;
 
   byId("moveDlg").close();
   draw();

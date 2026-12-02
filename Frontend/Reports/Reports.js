@@ -96,36 +96,21 @@ function totalPaidByJob() {
 }
 
 
-// ===== Loading from Supabase =====
+// ===== Loading from the API =====
 
-// Supabase gives only 1000 rows at a time, so we ask again until we have everything
-async function getAllRows(tableName) {
-  var all = [];
-  var start = 0;
-
-  while (true) {
-    var result = await db.from(tableName).select("*").range(start, start + 999);
-    if (result.error) {
-      console.error(result.error.message);
-      byId("repErr").textContent = "Could not load " + tableName + ": " + result.error.message;
-      break;
-    }
-    all = all.concat(result.data);
-    if (result.data.length < 1000) { break; }
-    start = start + 1000;
-  }
-  return all;
-}
-
+// Loads everything through the API
 async function loadReports() {
-  if (db === null) {
-    byId("repErr").textContent = "Not connected to the database.";
-    return;
-  }
-
   byId("repErr").textContent = "";
-  jobs = await getAllRows(JOB_TABLE);
-  payments = await getAllRows("payments");
+  try {
+    jobs = await apiGetAll("/job-orders", 300);
+    var r = await api("GET", "/payments?from=1970-01-01&to=2999-12-31");
+    payments = r.data || [];
+  } catch (error) {
+    console.error(error.message);
+    byId("repErr").textContent = "Could not load reports: " + error.message;
+    jobs = [];
+    payments = [];
+  }
   draw();
 }
 

@@ -1,4 +1,3 @@
-
 var SUPABASE_URL = "https://qdqljodxhvxllldqzhof.supabase.co";
 var SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFkcWxqb2R4aHZ4bGxsZHF6aG9mIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUzNzEwNjgsImV4cCI6MjExMDk0NzA2OH0.F4yoASDJ-UidPTTxWnSSlkecEpw9Dmni2CYPKpLhyfg";
 
@@ -40,29 +39,114 @@ var SERVICE_LIST = [
     "Other"
 ];
 
-function showDemoNotice() {
-    if (db !== null || document.getElementById("db-notice")) {
+// API CONNECTION
+// All data now goes through the Express backend (Backend/server.js).
+// - If you open the site from the backend itself (http://localhost:3000) the API is on the same address.
+// - Otherwise (e.g. VS Code Live Server on :5500) change API_BASE to your backend address.
+var API_BASE = (location.port === "3000") ? "" : "http://localhost:3000";
+
+// The login page is the original one (admin / admin123), so the API runs with REQUIRE_AUTH=false in Backend/.env.
+// If a token exists it is still sent, but it is not required.
+
+var DATA_SCRIPT_SRC = document.currentScript ? document.currentScript.src : location.href;
+
+function goToLogin() {
+    if (window.IS_LOGIN_PAGE) {
         return;
     }
 
-    var bar = document.createElement("div");
-
-    bar.id = "db-notice";
-    bar.textContent = "Not connected to the database. " + dbError;
-
-    bar.style.cssText =
-        "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:200;" +
-        "max-width:90vw;padding:10px 16px;border-radius:8px;" +
-        "border:1px solid #2f4268;background:#1a2842;color:#e8eef9;" +
-        "font:500 13px Inter,Arial,sans-serif;text-align:center;";
-
-    document.body.appendChild(bar);
+    var url = new URL("../../Login.html", DATA_SCRIPT_SRC);
+    window.location.replace(url.href);
 }
 
-if (document.readyState === "loading") {
-    window.addEventListener("DOMContentLoaded", showDemoNotice);
-} else {
-    showDemoNotice();
+async function getToken() {
+    if (db === null) {
+        return "";
+    }
+
+    var r = await db.auth.getSession();
+
+    return (r && r.data && r.data.session) ? r.data.session.access_token : "";
+}
+
+async function api(method, path, body) {
+    var headers = {};
+    var token = await getToken();
+
+    if (token) {
+        headers["Authorization"] = "Bearer " + token;
+    }
+
+    if (body !== undefined) {
+        headers["Content-Type"] = "application/json";
+    }
+
+    var res;
+
+    try {
+        res = await fetch(API_BASE + "/api" + path, {
+            method: method,
+            headers: headers,
+            body: body !== undefined ? JSON.stringify(body) : undefined
+        });
+    } catch (error) {
+        throw new Error("Cannot reach the server (" + (API_BASE || location.origin) + "). Is the backend running?");
+    }
+
+    var data = null;
+
+    try {
+        data = await res.json();
+    } catch (error) {
+        data = null;
+    }
+
+    if (res.status === 401) {
+        goToLogin();
+        throw new Error((data && data.error) || "Please log in.");
+    }
+
+    if (!res.ok) {
+        throw new Error((data && data.error) || ("Request failed (" + res.status + ")."));
+    }
+
+    return data;
+}
+
+// Gets every page of a list endpoint (the API returns at most `limit` rows per page)
+async function apiGetAll(path, limit) {
+    var all = [];
+    var page = 1;
+    var joiner = path.indexOf("?") === -1 ? "?" : "&";
+
+    while (true) {
+        var r = await api("GET", path + joiner + "limit=" + limit + "&page=" + page);
+        var rows = r.data || [];
+
+        all = all.concat(rows);
+
+        if (rows.length < limit || all.length >= (r.total || 0)) {
+            break;
+        }
+
+        page++;
+    }
+
+    return all;
+}
+
+var currentUserInfo = null;
+
+async function getCurrentUser() {
+    if (currentUserInfo === null) {
+        try {
+            currentUserInfo = await api("GET", "/me");
+        } catch (error) {
+            currentUserInfo = { name: "Admin" };
+        }
+    }
+
+    return currentUserInfo;
 }
 
 
@@ -183,27 +267,17 @@ function getAging(j) {
 // GET CUSTOMERS
 
 async function getCustomers() {
-    if (db === null) {
-        console.error(dbError);
-        return [];
-    }
-
     try {
-        var r = await db
-            .from("customers")
-            .select("*")
-            .order("name", { ascending: true })
-            .limit(5000);
+        var list = await apiGetAll("/customers", 500);
 
-        if (r.error) {
-            console.error("Get customers error:", r.error.message);
-            return [];
-        }
+        list.sort(function (a, b) {
+            return String(a.name || "").localeCompare(String(b.name || ""));
+        });
 
-        return r.data || [];
+        return list;
 
     } catch (error) {
-        console.error("Get customers error:", error);
+        console.error("Get customers error:", error.message);
         return [];
     }
 }
@@ -212,23 +286,8 @@ async function getCustomers() {
 // GET JOB ORDERS
 
 async function getJobOrders() {
-    if (db === null) {
-        console.error(dbError);
-        return [];
-    }
-
     try {
-        var r = await db
-            .from("job_orders")
-            .select("*, customers(id, name, customer_code)")
-            .limit(5000);
-
-        if (r.error) {
-            console.error("Get job orders error:", r.error.message);
-            return [];
-        }
-
-        var jobs = r.data || [];
+        var jobs = await apiGetAll("/job-orders", 300);
 
         for (var i = 0; i < jobs.length; i++) {
             var job = jobs[i];
@@ -243,13 +302,8 @@ async function getJobOrders() {
                 job.status_started ||
                 job.date_received;
 
-            job.customer_name = job.customers
-                ? job.customers.name
-                : "—";
-
-            job.customer_code = job.customers
-                ? customerCode(job.customers)
-                : "—";
+            job.customer_name = job.customer_name || "—";
+            job.customer_code = job.customer_code || "—";
         }
 
         jobs.sort(function (a, b) {
@@ -259,168 +313,55 @@ async function getJobOrders() {
         return jobs;
 
     } catch (error) {
-        console.error("Get job orders error:", error);
+        console.error("Get job orders error:", error.message);
         return [];
     }
 }
 
 
-// GET PAYMENTS
+// GET PAYMENTS (all of them)
 
 async function getPayments() {
-    if (db === null) {
-        console.error(dbError);
-        return [];
-    }
-
     try {
-        var r = await db
-            .from("payments")
-            .select("*")
-            .limit(5000);
-
-        if (r.error) {
-            console.error("Get payments error:", r.error.message);
-            return [];
-        }
+        var r = await api("GET", "/payments?from=1970-01-01&to=2999-12-31");
 
         return r.data || [];
 
     } catch (error) {
-        console.error("Get payments error:", error);
+        console.error("Get payments error:", error.message);
         return [];
     }
 }
 
 
 // ADD CUSTOMER AND JOB ORDER
+// (the server finds the customer by name, or creates a new one)
 
 async function addJobOrder(info) {
-    if (db === null) {
-        return dbError || "Database connection is not available.";
-    }
-
     if (!info || !info.customerName || !info.device) {
         return "Customer name and device are required.";
     }
 
     try {
-        var customerName = info.customerName.trim();
-        var customerId = null;
-        var existing = null;
-
-        var customerResult = await db
-            .from("customers")
-            .select("*")
-            .limit(5000);
-
-        if (customerResult.error) {
-            return "Unable to check customers: " +
-                customerResult.error.message;
-        }
-
-        var customers = customerResult.data || [];
-
-        for (var i = 0; i < customers.length; i++) {
-            if (
-                (customers[i].name || "").trim().toLowerCase() ===
-                customerName.toLowerCase()
-            ) {
-                customerId = customers[i].id;
-                existing = customers[i];
-                break;
-            }
-        }
-
-        if (customerId === null) {
-            var newCustomer = {
-                name: customerName,
-                type: "Individual",
-                contact: info.contact || null,
-                address: info.address || null,
-                status: "Active"
-            };
-
-            var customerInsert = await db
-                .from("customers")
-                .insert(newCustomer)
-                .select()
-                .single();
-
-            if (customerInsert.error) {
-                return "Unable to save customer: " +
-                    customerInsert.error.message;
-            }
-
-            customerId = customerInsert.data.id;
-
-        } else {
-            var customerUpdate = {};
-
-            if (info.address && !existing.address) {
-                customerUpdate.address = info.address;
-            }
-
-            if (info.contact && !existing.contact) {
-                customerUpdate.contact = info.contact;
-            }
-
-            if (Object.keys(customerUpdate).length > 0) {
-                var updateCustomer = await db
-                    .from("customers")
-                    .update(customerUpdate)
-                    .eq("id", customerId);
-
-                if (updateCustomer.error) {
-                    console.error(
-                        "Customer update warning:",
-                        updateCustomer.error.message
-                    );
-                }
-            }
-        }
-
-        var now = new Date().toISOString();
-
-        var newJobOrder = {
-            customer_id: customerId,
+        await api("POST", "/job-orders", {
+            customerName: info.customerName,
+            contact: info.contact,
+            address: info.address,
             device: info.device,
-            serial: info.serial || null,
-            service: info.service || null,
-            issue: info.issue || null,
+            serial: info.serial,
+            service: info.service,
+            issue: info.issue,
             status: info.status || "For Checking",
-            amount: Number(info.amount) || 0,
-            date_received: info.date_received || now,
-            status_started: now
-        };
-
-        if (info.received_by) {
-            newJobOrder.received_by = info.received_by;
-        }
-
-        if (info.form_data) {
-            newJobOrder.form_data = info.form_data;
-        }
-
-        var jobResult = await db
-            .from("job_orders")
-            .insert(newJobOrder)
-            .select()
-            .single();
-
-        if (jobResult.error) {
-            console.error(
-                "Job order insert error:",
-                jobResult.error.message
-            );
-
-            return jobResult.error.message;
-        }
+            amount: info.amount,
+            receivedBy: info.received_by,
+            dateReceived: info.date_received,
+            formData: info.form_data
+        });
 
         return null;
 
     } catch (error) {
-        console.error("Add job order error:", error);
+        console.error("Add job order error:", error.message);
 
         return error.message || "An unexpected error occurred.";
     }
@@ -430,37 +371,17 @@ async function addJobOrder(info) {
 // UPDATE JOB ORDER STATUS
 
 async function updateJobStatus(id, status) {
-    if (db === null) {
-        return dbError || "Database connection is not available.";
-    }
-
     if (!id || !status) {
         return "Job order ID and status are required.";
     }
 
     try {
-        var r = await db
-            .from("job_orders")
-            .update({
-                status: status,
-                status_started: new Date().toISOString()
-            })
-            .eq("id", id)
-            .select("id")
-            .maybeSingle();
-
-        if (r.error) {
-            return r.error.message;
-        }
-
-        if (!r.data) {
-            return "Job order was not found.";
-        }
+        await api("PATCH", "/job-orders/" + encodeURIComponent(id) + "/status", { status: status });
 
         return null;
 
     } catch (error) {
-        console.error("Update job status error:", error);
+        console.error("Update job status error:", error.message);
 
         return error.message || "Unable to update job status.";
     }
@@ -470,45 +391,17 @@ async function updateJobStatus(id, status) {
 // DELETE CUSTOMER
 
 async function deleteCustomer(id, deleteJobs) {
-    if (db === null) {
-        return dbError || "Database connection is not available.";
-    }
-
     if (!id) {
         return "Customer ID is required.";
     }
 
     try {
-        if (deleteJobs) {
-            var jobResult = await db
-                .from("job_orders")
-                .delete()
-                .eq("customer_id", id);
-
-            if (jobResult.error) {
-                return "Unable to delete job orders: " +
-                    jobResult.error.message;
-            }
-        }
-
-        var r = await db
-            .from("customers")
-            .delete()
-            .eq("id", id)
-            .select("id");
-
-        if (r.error) {
-            return r.error.message;
-        }
-
-        if (!r.data || r.data.length === 0) {
-            return "Customer was not found.";
-        }
+        await api("DELETE", "/customers/" + encodeURIComponent(id) + (deleteJobs ? "?deleteJobs=true" : ""));
 
         return null;
 
     } catch (error) {
-        console.error("Delete customer error:", error);
+        console.error("Delete customer error:", error.message);
 
         return error.message || "Unable to delete customer.";
     }

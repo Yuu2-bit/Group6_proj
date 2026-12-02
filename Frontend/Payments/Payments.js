@@ -55,42 +55,41 @@ function showPaidDate(value) {
 // The range (start of the day up to the start of the next day, Philippine time)
 // works for both a "date" column and a "timestamptz" column.
 async function getPaymentsByDate(date) {
-  var query = db.from("payments").select("*");
+  var path = date ? "/payments?date=" + date : "/payments?from=1970-01-01&to=2999-12-31";
 
-  if (date) {
-    var start = date + "T00:00:00+08:00";
-    var end = nextDay(date) + "T00:00:00+08:00";
-    query = query.gte("paid_date", start).lt("paid_date", end);
-  }
-
-  var result = await query
-    .order("paid_date", { ascending: false })
-    .limit(1000);
-
-  if (result.error) {
-    console.error(result.error.message);
-    byId("dateNote").textContent = "Error loading payments: " + result.error.message;
+  try {
+    var r = await api("GET", path);
+    return (r.data || []).slice(0, 1000);
+  } catch (error) {
+    console.error(error.message);
+    byId("dateNote").textContent = "Error loading payments: " + error.message;
     return null; // null = failed (so we do not hide the error message)
   }
-  return result.data || [];
 }
 
 // Adds a new payment. Returns an error message, or null when it worked.
 async function savePaymentToDatabase(payment) {
-  var result = await db.from("payments").insert(payment);
-  if (result.error) { return result.error.message; }
-  return null;
+  try {
+    await api("POST", "/payments", {
+      jobOrderNo: payment.job_order_no,
+      customer: payment.customer,
+      amount: payment.amount,
+      method: payment.method,
+      referenceNo: payment.reference_no,
+      paidDate: payment.paid_date,
+      receivedBy: payment.received_by,
+      notes: payment.notes
+    });
+    return null;
+  } catch (error) {
+    return error.message;
+  }
 }
 
 
 // ===== Load and draw the page =====
 
 async function loadPayments() {
-  if (db === null) {
-    byId("dateNote").textContent = "Not connected to the database.";
-    return;
-  }
-
   var date = byId("payDate").value;
   var rows = await getPaymentsByDate(showAll ? "" : date);
 

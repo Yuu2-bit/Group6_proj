@@ -111,6 +111,8 @@ router.post('/', asyncHandler(async (req, res) => {
     issue: clean(b.issue),
     status,
     amount,
+    date_received: b.dateReceived && !isNaN(new Date(b.dateReceived)) ? new Date(b.dateReceived).toISOString() : new Date().toISOString(),
+    status_started: new Date().toISOString(),
     received_by: clean(b.receivedBy) || req.user.name,
     form_data: b.formData && typeof b.formData === 'object' ? b.formData : {}
   }).select(SELECT).single());

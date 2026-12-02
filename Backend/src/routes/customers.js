@@ -73,4 +73,18 @@ router.put('/:id', asyncHandler(async (req, res) => {
   res.json(withCode(data));
 }));
 
+// DELETE /api/customers/:id?deleteJobs=true
+// Without deleteJobs, a customer that still has job orders cannot be deleted.
+router.delete('/:id', asyncHandler(async (req, res) => {
+  const id = H.parseId(req.params.id);
+
+  if (req.query.deleteJobs === 'true') {
+    must(await supabase.from('job_orders').delete().eq('customer_id', id));
+  }
+
+  const { data } = must(await supabase.from('customers').delete().eq('id', id).select('id'));
+  if (!data.length) throw new HttpError(404, 'Customer not found.');
+  res.json({ ok: true });
+}));
+
 module.exports = router;
