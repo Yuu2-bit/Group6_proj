@@ -50,6 +50,27 @@ var API_BASE = (location.port === "3000") ? "" : "http://localhost:3000";
 
 var DATA_SCRIPT_SRC = document.currentScript ? document.currentScript.src : location.href;
 
+// Kept so older pages that call it do not crash. Data now comes from the API, so there is nothing to show.
+function showDemoNotice() {
+}
+
+function showApiError(message) {
+    var bar = document.getElementById("api-error");
+
+    if (!bar) {
+        bar = document.createElement("div");
+        bar.id = "api-error";
+        bar.style.cssText =
+            "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:200;" +
+            "max-width:90vw;padding:10px 16px;border-radius:8px;" +
+            "border:1px solid #7a2a2a;background:#3a1620;color:#ffd9d9;" +
+            "font:500 13px Inter,Arial,sans-serif;text-align:center;";
+        document.body.appendChild(bar);
+    }
+
+    bar.textContent = "Problem: " + message;
+}
+
 function goToLogin() {
     if (window.IS_LOGIN_PAGE) {
         return;
@@ -71,27 +92,33 @@ async function getToken() {
 
 async function api(method, path, body) {
     var headers = {};
-    var token = await getToken();
-
-    if (token) {
-        headers["Authorization"] = "Bearer " + token;
-    }
 
     if (body !== undefined) {
         headers["Content-Type"] = "application/json";
     }
 
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, 15000);
     var res;
 
     try {
         res = await fetch(API_BASE + "/api" + path, {
             method: method,
             headers: headers,
-            body: body !== undefined ? JSON.stringify(body) : undefined
+            body: body !== undefined ? JSON.stringify(body) : undefined,
+            signal: controller.signal
         });
     } catch (error) {
+        clearTimeout(timer);
+
+        if (error.name === "AbortError") {
+            throw new Error("The server did not answer in 15 seconds. Check the backend black box for errors, and your Supabase URL/key in Backend/.env.");
+        }
+
         throw new Error("Cannot reach the server (" + (API_BASE || location.origin) + "). Is the backend running?");
     }
+
+    clearTimeout(timer);
 
     var data = null;
 
@@ -278,6 +305,7 @@ async function getCustomers() {
 
     } catch (error) {
         console.error("Get customers error:", error.message);
+        showApiError(error.message);
         return [];
     }
 }
@@ -314,6 +342,7 @@ async function getJobOrders() {
 
     } catch (error) {
         console.error("Get job orders error:", error.message);
+        showApiError(error.message);
         return [];
     }
 }
@@ -329,6 +358,7 @@ async function getPayments() {
 
     } catch (error) {
         console.error("Get payments error:", error.message);
+        showApiError(error.message);
         return [];
     }
 }
