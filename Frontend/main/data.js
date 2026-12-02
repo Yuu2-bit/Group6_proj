@@ -1,6 +1,6 @@
 var SUPABASE_URL = "https://qdqljodxhvxllldqzhof.supabase.co";
 var SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFkcWxqb2R4aHZ4bGxsZHF6aG9mIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUzNzEwNjgsImV4cCI6MjExMDk0NzA2OH0.F4yoASDJ-UidPTTxWnSSlkecEpw9Dmni2CYPKpLhyfg";
-
+var ONLINE_API_URL = "https://group6proj-seven.vercel.app"
 var db = null;
 var dbError = "";
 var autoRefreshTimer = null;
@@ -40,13 +40,27 @@ var SERVICE_LIST = [
 ];
 
 // API CONNECTION
-// All data now goes through the Express backend (Backend/server.js).
-// - If you open the site from the backend itself (http://localhost:3000) the API is on the same address.
-// - Otherwise (e.g. VS Code Live Server on :5500) change API_BASE to your backend address.
-var API_BASE = (location.port === "3000") ? "" : "http://localhost:3000";
+// All data goes through the Express backend (Backend/server.js).
+//
+// ONLINE (Vercel): if the website and the backend are in the SAME Vercel project, leave this empty.
+// If the backend is a SEPARATE Vercel project, write its link here, example:
+//   var ONLINE_API_URL = "https://my-backend.vercel.app";
+var ONLINE_API_URL = "";
 
-// The login page is the original one (admin / admin123), so the API runs with REQUIRE_AUTH=false in Backend/.env.
-// If a token exists it is still sent, but it is not required.
+var API_BASE = (function () {
+    var host = location.hostname;
+    var onMyComputer = host === "localhost" || host === "127.0.0.1" ||
+        /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
+
+    if (onMyComputer) {
+        // same address as the page when opened from the backend (port 3000), otherwise (Live Server) port 3000
+        return location.port === "3000" ? "" : "http://" + host + ":3000";
+    }
+
+    return ONLINE_API_URL;   // "" = same address as the page
+})();
+
+// The login page is the original one (admin / admin123), so the API runs with REQUIRE_AUTH=false.
 
 var DATA_SCRIPT_SRC = document.currentScript ? document.currentScript.src : location.href;
 
