@@ -1,6 +1,5 @@
 var SUPABASE_URL = "https://qdqljodxhvxllldqzhof.supabase.co";
 var SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFkcWxqb2R4aHZ4bGxsZHF6aG9mIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUzNzEwNjgsImV4cCI6MjExMDk0NzA2OH0.F4yoASDJ-UidPTTxWnSSlkecEpw9Dmni2CYPKpLhyfg";
-var ONLINE_API_URL = "https://group6proj-seven.vercel.app"
 var db = null;
 var dbError = "";
 var autoRefreshTimer = null;
